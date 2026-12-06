@@ -1,0 +1,113 @@
+version: 1
+datasets:
+  customers:
+    rules:
+      - {id: customers.id.required, name: Customer ID is present, type: not_null, column: id, severity: critical}
+      - {id: customers.name.required, name: Customer name is present, type: not_null, column: full_name, severity: high}
+      - {id: customers.email.required, name: Customer email is present, type: not_null, column: email, severity: high}
+      - {id: customers.id.unique, name: Customer IDs are unique, type: unique, column: id, severity: critical}
+      - {id: customers.email.unique, name: Customer emails are unique, type: unique, column: email, severity: high}
+      - {id: customers.email.format, name: Customer email format, type: email, column: email, severity: high}
+      - {id: customers.phone.format, name: Customer phone digit count, type: phone, column: phone, min_digits: 7, max_digits: 20, severity: low, warning_threshold_pct: 1, failure_threshold_pct: 5}
+      - {id: customers.timestamps.order, name: Customer created before updated, type: timestamp_order, earlier: created_at, later: updated_at, severity: medium}
+  products:
+    rules:
+      - {id: products.id.required, name: Product ID is present, type: not_null, column: id, severity: critical}
+      - {id: products.sku.required, name: Product SKU is present, type: not_null, column: sku, severity: high}
+      - {id: products.name.required, name: Product name is present, type: not_null, column: name, severity: high}
+      - {id: products.category.required, name: Product category is present, type: not_null, column: category, severity: medium}
+      - {id: products.id.unique, name: Product IDs are unique, type: unique, column: id, severity: critical}
+      - {id: products.sku.unique, name: Product SKUs are unique, type: unique, column: sku, severity: high}
+      - {id: products.price.nonnegative, name: Product price is nonnegative, type: nonnegative, column: price, severity: high}
+      - {id: products.cost.nonnegative, name: Product cost is nonnegative, type: nonnegative, column: cost, severity: high}
+      - {id: products.timestamps.order, name: Product created before updated, type: timestamp_order, earlier: created_at, later: updated_at, severity: medium, layers: [source, bronze, silver]}
+  orders:
+    rules:
+      - {id: orders.id.required, name: Order ID is present, type: not_null, column: id, severity: critical}
+      - {id: orders.customer.required, name: Order customer reference is present, type: not_null, column: customer_id, severity: critical}
+      - {id: orders.status.required, name: Order status is present, type: not_null, column: status, severity: high}
+      - {id: orders.subtotal.required, name: Order subtotal is present, type: not_null, column: subtotal, severity: critical}
+      - {id: orders.tax.required, name: Order tax is present, type: not_null, column: tax_amount, severity: critical}
+      - {id: orders.shipping.required, name: Order shipping amount is present, type: not_null, column: shipping_amount, severity: critical}
+      - {id: orders.total.required, name: Order total is present, type: not_null, column: total_amount, severity: critical}
+      - {id: orders.ordered_at.required, name: Order timestamp is present, type: not_null, column: ordered_at, severity: high}
+      - {id: orders.id.unique, name: Order IDs are unique, type: unique, column: id, severity: critical}
+      - {id: orders.status.valid, name: Order status is allowed, type: accepted_values, column: status, values: [pending, processing, shipped, delivered, cancelled], severity: high}
+      - {id: orders.customer.exists, name: Order customer exists, type: foreign_key, column: customer_id, reference_dataset: customers, severity: critical}
+      - {id: orders.amounts.nonnegative, name: Order monetary amounts are nonnegative, type: nonnegative, column: total_amount, severity: critical}
+      - {id: orders.subtotal.nonnegative, name: Order subtotal is nonnegative, type: nonnegative, column: subtotal, severity: critical}
+      - {id: orders.tax.nonnegative, name: Order tax is nonnegative, type: nonnegative, column: tax_amount, severity: critical}
+      - {id: orders.shipping.nonnegative, name: Order shipping is nonnegative, type: nonnegative, column: shipping_amount, severity: critical}
+      - {id: orders.components.reconcile, name: Order total reconciles, type: order_components, tolerance: "0.01", severity: critical}
+      - {id: orders.pricing.rules, name: Order tax and shipping follow generator rules, type: order_pricing, tax_rate: "0.08", free_shipping_minimum: "100.00", standard_shipping: "7.99", severity: high}
+      - {id: orders.items.subtotal, name: Order subtotal reconciles to item totals, type: order_items_subtotal, related_dataset: order_items, tolerance: "0.01", severity: high, warning_threshold_pct: 1, failure_threshold_pct: 5, layers: [source, bronze, silver]}
+      - {id: orders.timestamps.order, name: Order timestamp order, type: timestamp_order, earlier: ordered_at, later: updated_at, severity: medium}
+  order_items:
+    rules:
+      - {id: order_items.id.required, name: Order item ID is present, type: not_null, column: id, severity: critical}
+      - {id: order_items.order.required, name: Order reference is present, type: not_null, column: order_id, severity: critical}
+      - {id: order_items.product.required, name: Product reference is present, type: not_null, column: product_id, severity: critical}
+      - {id: order_items.quantity.required, name: Order item quantity is present, type: not_null, column: quantity, severity: high}
+      - {id: order_items.unit_price.required, name: Order item unit price is present, type: not_null, column: unit_price, severity: high}
+      - {id: order_items.line_total.required, name: Order item line total is present, type: not_null, column: line_total, severity: high}
+      - {id: order_items.id.unique, name: Order item IDs are unique, type: unique, column: id, severity: critical}
+      - {id: order_items.business_key.unique, name: Product appears once per order, type: unique, columns: [order_id, product_id], severity: high}
+      - {id: order_items.order.exists, name: Order item order exists, type: foreign_key, column: order_id, reference_dataset: orders, severity: critical}
+      - {id: order_items.product.exists, name: Order item product exists, type: foreign_key, column: product_id, reference_dataset: products, severity: critical}
+      - {id: order_items.quantity.positive, name: Order item quantity is positive, type: positive, column: quantity, severity: high}
+      - {id: order_items.unit_price.nonnegative, name: Order item unit price is nonnegative, type: nonnegative, column: unit_price, severity: high}
+      - {id: order_items.line_total.nonnegative, name: Order item line total is nonnegative, type: nonnegative, column: line_total, severity: high}
+      - {id: order_items.line_total.reconcile, name: Line total equals unit price times quantity, type: order_item_total, tolerance: "0.01", severity: high}
+  payments:
+    rules:
+      - {id: payments.id.required, name: Payment ID is present, type: not_null, column: id, severity: critical}
+      - {id: payments.order.required, name: Payment order reference is present, type: not_null, column: order_id, severity: critical}
+      - {id: payments.amount.required, name: Payment amount is present, type: not_null, column: amount, severity: high}
+      - {id: payments.method.required, name: Payment method is present, type: not_null, column: method, severity: high}
+      - {id: payments.status.required, name: Payment status is present, type: not_null, column: status, severity: high}
+      - {id: payments.id.unique, name: Payment IDs are unique, type: unique, column: id, severity: critical}
+      - {id: payments.order.exists, name: Payment order exists, type: foreign_key, column: order_id, reference_dataset: orders, severity: critical}
+      - {id: payments.amount.nonnegative, name: Payment amount is nonnegative, type: nonnegative, column: amount, severity: high}
+      - {id: payments.status.valid, name: Payment status is allowed, type: accepted_values, column: status, values: [authorized, captured, failed, refunded], severity: high}
+      - {id: payments.method.valid, name: Payment method is allowed, type: accepted_values, column: method, values: [credit_card, debit_card, paypal, gift_card], severity: high}
+      - {id: payments.timestamp.required, name: Captured/refunded payment has paid timestamp, type: payment_date, timestamp_column: paid_at, statuses_requiring_timestamp: [captured, refunded], severity: medium}
+  inventory:
+    rules:
+      - {id: inventory.id.required, name: Inventory ID is present, type: not_null, column: id, severity: critical}
+      - {id: inventory.product.required, name: Inventory product reference is present, type: not_null, column: product_id, severity: critical}
+      - {id: inventory.warehouse.required, name: Inventory warehouse code is present, type: not_null, column: warehouse_code, severity: high}
+      - {id: inventory.on_hand.required, name: On-hand quantity is present, type: not_null, column: quantity_on_hand, severity: high}
+      - {id: inventory.reserved.required, name: Reserved quantity is present, type: not_null, column: quantity_reserved, severity: high}
+      - {id: inventory.business_key.unique, name: Product and warehouse combination is unique, type: unique, columns: [product_id, warehouse_code], severity: high}
+      - {id: inventory.product.exists, name: Inventory product exists, type: foreign_key, column: product_id, reference_dataset: products, severity: critical}
+      - {id: inventory.on_hand.nonnegative, name: On-hand quantity is nonnegative, type: nonnegative, column: quantity_on_hand, severity: high}
+      - {id: inventory.reserved.nonnegative, name: Reserved quantity is nonnegative, type: nonnegative, column: quantity_reserved, severity: high}
+      - {id: inventory.capacity.valid, name: Reserved quantity does not exceed on-hand, type: inventory_capacity, severity: high}
+  shipments:
+    rules:
+      - {id: shipments.id.required, name: Shipment ID is present, type: not_null, column: id, severity: critical}
+      - {id: shipments.order.required, name: Shipment order reference is present, type: not_null, column: order_id, severity: critical}
+      - {id: shipments.carrier.required, name: Shipment carrier is present, type: not_null, column: carrier, severity: high}
+      - {id: shipments.tracking.required, name: Shipment tracking number is present, type: not_null, column: tracking_number, severity: high}
+      - {id: shipments.status.required, name: Shipment status is present, type: not_null, column: status, severity: high}
+      - {id: shipments.id.unique, name: Shipment IDs are unique, type: unique, column: id, severity: critical}
+      - {id: shipments.order.exists, name: Shipment order exists, type: foreign_key, column: order_id, reference_dataset: orders, severity: critical}
+      - {id: shipments.status.valid, name: Shipment status is allowed, type: accepted_values, column: status, values: [label_created, in_transit, delivered, exception], severity: high}
+      - {id: shipments.delivered.timestamp, name: Delivered shipment has delivery timestamp, type: conditional_required, column: delivered_at, when_column: status, when_value: delivered, severity: high}
+      - {id: shipments.timestamps.order, name: Shipment delivery follows shipping, type: timestamp_order, earlier: shipped_at, later: delivered_at, require_both: false, severity: medium}
+      - {id: shipments.order.timestamp, name: Shipment follows its order, type: timestamp_consistency, related_dataset: orders, related_key: id, foreign_key: order_id, earlier: ordered_at, later: shipped_at, severity: medium}
+  returns:
+    rules:
+      - {id: returns.id.required, name: Return ID is present, type: not_null, column: id, severity: critical}
+      - {id: returns.item.required, name: Return order-item reference is present, type: not_null, column: order_item_id, severity: critical}
+      - {id: returns.reason.required, name: Return reason is present, type: not_null, column: reason, severity: medium}
+      - {id: returns.status.required, name: Return status is present, type: not_null, column: status, severity: high}
+      - {id: returns.refund.required, name: Return refund amount is present, type: not_null, column: refund_amount, severity: high}
+      - {id: returns.requested_at.required, name: Return request timestamp is present, type: not_null, column: requested_at, severity: high}
+      - {id: returns.id.unique, name: Return IDs are unique, type: unique, column: id, severity: critical}
+      - {id: returns.item.exists, name: Return order item exists, type: foreign_key, column: order_item_id, reference_dataset: order_items, severity: critical}
+      - {id: returns.status.valid, name: Return status is allowed, type: accepted_values, column: status, values: [requested, approved, rejected, received, refunded], severity: high}
+      - {id: returns.quantity.positive, name: Return quantity is positive, type: positive, column: quantity, severity: high}
+      - {id: returns.refund.nonnegative, name: Return refund is nonnegative, type: nonnegative, column: refund_amount, severity: high}
+      - {id: returns.timestamp.order, name: Return request follows order item, type: timestamp_consistency, related_dataset: order_items, related_key: id, foreign_key: order_item_id, earlier: created_at, later: requested_at, severity: medium}
+      - {id: returns.item.consistency, name: Return quantity and refund match order item, type: return_consistency, related_dataset: order_items, tolerance: "0.01", severity: high}

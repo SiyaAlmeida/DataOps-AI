@@ -1,0 +1,2 @@
+# PySpark 4 requires Java 17 or 21 and supports Python 3.9+.
+pyspark==4.0.1

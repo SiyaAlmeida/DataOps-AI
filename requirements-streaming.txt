@@ -1,0 +1,6 @@
+kafka-python>=2.2.0,<3.0
+SQLAlchemy>=2.0.25,<2.1
+psycopg[binary]>=3.2,<4
+python-dotenv>=1.0,<2
+pyarrow>=17,<24
+minio>=7.2,<8

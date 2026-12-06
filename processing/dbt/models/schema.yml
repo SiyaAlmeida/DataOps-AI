@@ -1,0 +1,61 @@
+version: 2
+
+models:
+  - name: stg_customers
+    columns:
+      - name: customer_id
+        data_tests: [not_null, unique]
+      - name: email
+        data_tests: [not_null]
+  - name: stg_products
+    columns:
+      - name: product_id
+        data_tests: [not_null, unique]
+      - name: price
+        data_tests: [not_null]
+  - name: stg_orders
+    columns:
+      - name: order_id
+        data_tests: [not_null, unique]
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['pending', 'processing', 'shipped', 'delivered', 'cancelled']
+  - name: stg_payments
+    columns:
+      - name: payment_id
+        data_tests: [not_null, unique]
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['authorized', 'captured', 'failed', 'refunded']
+      - name: amount
+        data_tests: [not_null]
+  - name: fact_orders
+    columns:
+      - name: order_id
+        data_tests: [not_null, unique]
+      - name: customer_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_customers')
+                field: customer_id
+      - name: total_amount
+        data_tests: [not_null]
+  - name: fact_payments
+    columns:
+      - name: payment_id
+        data_tests: [not_null, unique]
+      - name: order_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('fact_orders')
+                field: order_id
+  - name: sales_summary
+    columns:
+      - name: sales_date
+        data_tests: [not_null, unique]

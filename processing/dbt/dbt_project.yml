@@ -1,0 +1,24 @@
+name: dataops_analytics
+version: "1.0.0"
+config-version: 2
+
+profile: dataops_analytics
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  dataops_analytics:
+    staging:
+      +schema: dbt_staging
+      +materialized: view
+    intermediate:
+      +schema: dbt_intermediate
+      +materialized: view
+    marts:
+      +schema: dbt_marts
+      +materialized: table
+      +on_schema_change: sync_all_columns

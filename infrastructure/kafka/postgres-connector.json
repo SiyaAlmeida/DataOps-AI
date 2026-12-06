@@ -1,0 +1,32 @@
+{
+  "name": "dataops-postgres-source",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "tasks.max": "1",
+    "database.hostname": "${env:CDC_DB_HOST}",
+    "database.port": "${env:CDC_DB_PORT}",
+    "database.user": "${env:CDC_DB_USER}",
+    "database.password": "${env:CDC_DB_PASSWORD}",
+    "database.dbname": "${env:POSTGRES_DB}",
+    "database.sslmode": "disable",
+    "topic.prefix": "cdc",
+    "schema.include.list": "source",
+    "table.include.list": "source.customers,source.products,source.orders,source.order_items,source.payments,source.inventory,source.shipments,source.returns",
+    "plugin.name": "pgoutput",
+    "slot.name": "dataops_cdc",
+    "publication.name": "dataops_publication",
+    "publication.autocreate.mode": "disabled",
+    "slot.drop.on.stop": "false",
+    "snapshot.mode": "initial",
+    "heartbeat.interval.ms": "10000",
+    "tombstones.on.delete": "true",
+    "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "key.converter.schemas.enable": "false",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "false",
+    "transforms": "Route",
+    "transforms.Route.type": "org.apache.kafka.connect.transforms.RegexRouter",
+    "transforms.Route.regex": "cdc\\.source\\.(.*)",
+    "transforms.Route.replacement": "cdc.$1"
+  }
+}

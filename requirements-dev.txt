@@ -1,0 +1,6 @@
+# Development & Testing Dependencies (Phase 1 Foundation)
+pytest>=8.0.0,<10.0.0
+httpx>=0.26.0,<0.28.0
+python-dotenv>=1.0.0,<2.0.0
+ruff>=0.6.0
+PyYAML>=6.0,<7.0

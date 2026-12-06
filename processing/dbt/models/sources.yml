@@ -1,0 +1,56 @@
+version: 2
+
+sources:
+  - name: ecommerce
+    schema: spark_silver
+    description: Current typed Silver snapshots published by the PySpark Bronze-to-Silver job.
+    tables:
+      - name: customers
+        columns:
+          - name: id
+            data_tests: [not_null, unique]
+          - name: email
+            data_tests: [not_null, unique]
+      - name: products
+        columns:
+          - name: id
+            data_tests: [not_null, unique]
+          - name: sku
+            data_tests: [not_null, unique]
+      - name: orders
+        columns:
+          - name: id
+            data_tests: [not_null, unique]
+          - name: customer_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('ecommerce', 'customers')
+                    field: id
+      - name: order_items
+        columns:
+          - name: id
+            data_tests: [not_null, unique]
+          - name: order_id
+            data_tests:
+              - relationships:
+                 arguments:
+                   to: source('ecommerce', 'orders')
+                   field: id
+          - name: product_id
+            data_tests:
+              - relationships:
+                 arguments:
+                   to: source('ecommerce', 'products')
+                   field: id
+      - name: payments
+        columns:
+          - name: id
+            data_tests: [not_null, unique]
+          - name: order_id
+            data_tests:
+              - relationships:
+                 arguments:
+                   to: source('ecommerce', 'orders')
+                   field: id

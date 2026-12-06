@@ -1,0 +1,15 @@
+# FastAPI Backend Core Dependencies (Phase 1 Foundation)
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+pydantic==2.5.3
+pydantic-settings==2.1.0
+sqlalchemy==2.0.25
+psycopg[binary]>=3.2.0,<4.0.0
+alembic==1.13.1
+python-dotenv==1.0.0
+httpx>=0.26.0,<0.28.0
+python-jose[cryptography]>=3.3.0,<4.0.0
+PyYAML>=6.0,<7.0
+Faker>=30.0.0,<40.0.0
+pyarrow>=17.0.0,<24.0.0
+minio>=7.2.0,<8.0.0

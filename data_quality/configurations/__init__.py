@@ -1,0 +1,1 @@
+"""Quality rule configuration."""

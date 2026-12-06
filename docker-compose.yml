@@ -1,0 +1,439 @@
+# DataOps AI — Local Infrastructure
+# Hardware profile: Windows ARM64 (Snapdragon), 16 GB RAM.
+# Airflow is opt-in under the "airflow" profile and uses a separate metadata DB.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: dataops-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-dataops_ai}
+      POSTGRES_USER: ${POSTGRES_USER:-dataops_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_local_password}
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - dataops_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dataops_user} -d ${POSTGRES_DB:-dataops_ai}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: dataops-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      BACKEND_HOST: 0.0.0.0
+      BACKEND_PORT: "8000"
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      DATABASE_URL: ""
+      CORS_ORIGINS: http://localhost:${FRONTEND_PORT:-5173},http://127.0.0.1:${FRONTEND_PORT:-5173}
+    command:
+      - sh
+      - -c
+      - python -m scripts.init_database && exec uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - ./storage:/opt/dataops/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: /
+    container_name: dataops-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget --quiet --tries=1 --spider http://127.0.0.1/health
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  minio:
+    image: minio/minio:latest
+    container_name: dataops-minio
+    profiles: ["storage"]
+    command: server /data --console-address ":9001"
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-dataops_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-change_me_minio_password}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - dataops_minio_data:/data
+
+  airflow-postgres:
+    image: postgres:16-alpine
+    container_name: dataops-airflow-postgres
+    profiles: ["airflow"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${AIRFLOW_DB_NAME:-airflow}
+      POSTGRES_USER: ${AIRFLOW_DB_USER:-airflow}
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:-change_me_airflow_password}
+    volumes:
+      - dataops_airflow_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AIRFLOW_DB_USER:-airflow} -d ${AIRFLOW_DB_NAME:-airflow}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  airflow-init:
+    image: dataops-airflow:2.10.5
+    build:
+      context: .
+      dockerfile: orchestration/Dockerfile
+    container_name: dataops-airflow-init
+    profiles: ["airflow"]
+    env_file: .env
+    environment: &airflow-environment
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/project/orchestration/dags
+      AIRFLOW__CORE__PARALLELISM: "2"
+      AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: "2"
+      AIRFLOW__CORE__MAX_ACTIVE_RUNS_PER_DAG: "1"
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:-}
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: ${AIRFLOW_DB_CONNECTION:-postgresql+psycopg://${AIRFLOW_DB_USER:-airflow}:${AIRFLOW_DB_PASSWORD:-change_me_airflow_password}@airflow-postgres:5432/${AIRFLOW_DB_NAME:-airflow}}
+      AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_WEBSERVER_SECRET_KEY:-change_me_local_webserver_secret}
+      AIRFLOW__WEBSERVER__WEB_SERVER_WORKERS: "1"
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "false"
+      AIRFLOW__SCHEDULER__PARSING_PROCESSES: "1"
+      AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+      AIRFLOW__LOGGING__BASE_LOG_FOLDER: /opt/airflow/logs
+      AIRFLOW__LOGGING__LOGGING_LEVEL: INFO
+      AIRFLOW_ADMIN_USERNAME: ${AIRFLOW_ADMIN_USERNAME:-admin}
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-change_me_airflow_admin_password}
+      AIRFLOW_ADMIN_EMAIL: ${AIRFLOW_ADMIN_EMAIL:-admin@example.local}
+      PYTHONPATH: /opt/airflow/project
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      DATABASE_URL: ${AIRFLOW_DATAOPS_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-dataops_user}:${POSTGRES_PASSWORD:-change_me_local_password}@postgres:5432/${POSTGRES_DB:-dataops_ai}}
+      MEDALLION_LOCAL_ROOT: /opt/airflow/project/storage
+      MINIO_ENDPOINT: minio:9000
+      SPARK_MASTER: local[2]
+      SPARK_DRIVER_MEMORY: 2g
+      SPARK_EXECUTOR_MEMORY: 2g
+      SPARK_SHUFFLE_PARTITIONS: "4"
+      SPARK_DEFAULT_PARALLELISM: "2"
+      SPARK_UI_ENABLED: "false"
+      DBT_PROFILES_DIR: /opt/airflow/project/processing/dbt
+      DBT_TARGET_PATH: /opt/airflow/logs/dbt-target
+      DBT_LOG_PATH: /opt/airflow/logs/dbt
+      QUALITY_ENABLED: ${QUALITY_ENABLED:-true}
+      QUALITY_BLOCKING_SEVERITIES: ${QUALITY_BLOCKING_SEVERITIES:-critical}
+      QUALITY_ALERT_SEVERITIES: ${QUALITY_ALERT_SEVERITIES:-critical,high}
+      QUALITY_FRESHNESS_MAX_AGE_SECONDS: ${QUALITY_FRESHNESS_MAX_AGE_SECONDS:-604800}
+      QUALITY_VOLUME_WARNING_PCT: ${QUALITY_VOLUME_WARNING_PCT:-50}
+      QUALITY_VOLUME_FAILURE_PCT: ${QUALITY_VOLUME_FAILURE_PCT:-80}
+      QUALITY_SCHEMA_CHANGE_BLOCKING: ${QUALITY_SCHEMA_CHANGE_BLOCKING:-false}
+      QUALITY_WEBHOOK_URL: ${QUALITY_WEBHOOK_URL:-}
+      QUALITY_SMTP_HOST: ${QUALITY_SMTP_HOST:-}
+      QUALITY_SMTP_PORT: ${QUALITY_SMTP_PORT:-587}
+      QUALITY_SMTP_USER: ${QUALITY_SMTP_USER:-}
+      QUALITY_SMTP_PASSWORD: ${QUALITY_SMTP_PASSWORD:-}
+      QUALITY_SMTP_FROM: ${QUALITY_SMTP_FROM:-}
+      QUALITY_SMTP_TO: ${QUALITY_SMTP_TO:-}
+      OBS_PIPELINE_LOOKBACK_HOURS: ${OBS_PIPELINE_LOOKBACK_HOURS:-24}
+      OBS_PIPELINE_FAILURE_RATE_PCT: ${OBS_PIPELINE_FAILURE_RATE_PCT:-5}
+      OBS_PIPELINE_LONG_TASK_SECONDS: ${OBS_PIPELINE_LONG_TASK_SECONDS:-3600}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      CDC_CONSUMER_GROUP: ${CDC_CONSUMER_GROUP:-dataops-cdc-consumer}
+      CDC_TOPICS: ${CDC_TOPICS:-}
+      CDC_DLQ_TOPIC: ${CDC_DLQ_TOPIC:-cdc.dlq}
+      DEBEZIUM_CONNECT_URL: http://debezium:8083
+      CDC_CONSUMER_STALE_SECONDS: ${CDC_CONSUMER_STALE_SECONDS:-120}
+      CDC_HEARTBEAT_SECONDS: ${CDC_HEARTBEAT_SECONDS:-15}
+    volumes:
+      - .:/opt/airflow/project:ro
+      - ./storage:/opt/airflow/project/storage
+      - airflow_logs:/opt/airflow/logs
+      - airflow_secrets:/opt/airflow/secrets
+    depends_on:
+      airflow-postgres:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    command:
+      - bash
+      - /opt/airflow/project/orchestration/scripts/airflow_start.sh
+      - python
+      - /opt/airflow/project/orchestration/scripts/init_airflow.py
+    restart: "no"
+
+  airflow-webserver:
+    image: dataops-airflow:2.10.5
+    build:
+      context: .
+      dockerfile: orchestration/Dockerfile
+    container_name: dataops-airflow-webserver
+    profiles: ["airflow"]
+    restart: unless-stopped
+    env_file: .env
+    environment: *airflow-environment
+    command:
+      - bash
+      - /opt/airflow/project/orchestration/scripts/airflow_start.sh
+      - airflow
+      - webserver
+    ports:
+      - "${AIRFLOW_WEBSERVER_PORT:-8080}:8080"
+    volumes:
+      - .:/opt/airflow/project:ro
+      - ./storage:/opt/airflow/project/storage
+      - airflow_logs:/opt/airflow/logs
+      - airflow_secrets:/opt/airflow/secrets
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  airflow-scheduler:
+    image: dataops-airflow:2.10.5
+    build:
+      context: .
+      dockerfile: orchestration/Dockerfile
+    container_name: dataops-airflow-scheduler
+    profiles: ["airflow"]
+    restart: unless-stopped
+    env_file: .env
+    environment: *airflow-environment
+    command:
+      - bash
+      - /opt/airflow/project/orchestration/scripts/airflow_start.sh
+      - airflow
+      - scheduler
+    volumes:
+      - .:/opt/airflow/project:ro
+      - ./storage:/opt/airflow/project/storage
+      - airflow_logs:/opt/airflow/logs
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --hostname \"$${HOSTNAME}\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  kafka:
+    image: apache/kafka:3.9.1
+    container_name: dataops-kafka
+    profiles: ["cdc"]
+    restart: unless-stopped
+    environment:
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: "3"
+      KAFKA_LOG_RETENTION_HOURS: "168"
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+    ports:
+      - "${KAFKA_EXTERNAL_PORT:-29092}:29092"
+    volumes:
+      - dataops_kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 45s
+
+  debezium:
+    image: debezium/connect:2.7.3.Final
+    container_name: dataops-debezium
+    profiles: ["cdc"]
+    restart: unless-stopped
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: "1"
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_status
+      CONFIG_STORAGE_REPLICATION_FACTOR: "1"
+      OFFSET_STORAGE_REPLICATION_FACTOR: "1"
+      STATUS_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_REST_ADVERTISED_HOST_NAME: debezium
+      CONNECT_REST_PORT: "8083"
+      CONNECT_CONFIG_PROVIDERS: env
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+      CDC_DB_HOST: ${CDC_DB_HOST:-postgres}
+      CDC_DB_PORT: ${CDC_DB_PORT:-5432}
+      CDC_DB_USER: ${CDC_DB_USER:-cdc_replicator}
+      CDC_DB_PASSWORD: ${CDC_DB_PASSWORD:-change_me_cdc_password}
+      POSTGRES_DB: ${POSTGRES_DB:-dataops_ai}
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+    ports:
+      - "${DEBEZIUM_CONNECT_PORT:-8083}:8083"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://localhost:8083/connectors >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  cdc-db-init:
+    image: postgres:16-alpine
+    container_name: dataops-cdc-db-init
+    profiles: ["cdc"]
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-dataops_user}
+      PGDATABASE: ${POSTGRES_DB:-dataops_ai}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-change_me_local_password}
+      CDC_DB_USER: ${CDC_DB_USER:-cdc_replicator}
+      CDC_DB_PASSWORD: ${CDC_DB_PASSWORD:-change_me_cdc_password}
+    volumes:
+      - ./infrastructure/kafka/init_cdc.sql:/init_cdc.sql:ro
+    entrypoint:
+      - sh
+      - -c
+      - psql -v ON_ERROR_STOP=1 -v cdc_user="$$CDC_DB_USER" -v cdc_password="$$CDC_DB_PASSWORD" -f /init_cdc.sql
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  cdc-bootstrap:
+    image: dataops-cdc:0.1.0
+    build:
+      context: .
+      dockerfile: streaming/Dockerfile
+    container_name: dataops-cdc-bootstrap
+    profiles: ["cdc"]
+    restart: "no"
+    env_file: .env
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      DEBEZIUM_CONNECT_URL: http://debezium:8083
+      PYTHONPATH: /opt/dataops
+      CDC_TOPICS: ${CDC_TOPICS:-}
+      CDC_DLQ_TOPIC: ${CDC_DLQ_TOPIC:-cdc.dlq}
+    command: ["python", "-m", "streaming.bootstrap", "--wait-seconds", "180"]
+    volumes:
+      - .:/opt/dataops:ro
+    depends_on:
+      kafka:
+        condition: service_healthy
+      debezium:
+        condition: service_healthy
+      cdc-db-init:
+        condition: service_completed_successfully
+
+  cdc-consumer:
+    image: dataops-cdc:0.1.0
+    build:
+      context: .
+      dockerfile: streaming/Dockerfile
+    container_name: dataops-cdc-consumer
+    profiles: ["cdc"]
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: ${CDC_DATABASE_URL:-}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-dataops_ai}
+      POSTGRES_USER: ${POSTGRES_USER:-dataops_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_local_password}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      CDC_TOPICS: ${CDC_TOPICS:-}
+      CDC_CONSUMER_GROUP: ${CDC_CONSUMER_GROUP:-dataops-cdc-consumer}
+      CDC_HEARTBEAT_SECONDS: ${CDC_HEARTBEAT_SECONDS:-15}
+      CDC_DLQ_TOPIC: ${CDC_DLQ_TOPIC:-cdc.dlq}
+      MEDALLION_LOCAL_ROOT: /opt/dataops/storage
+      MINIO_ENDPOINT: minio:9000
+    volumes:
+      - .:/opt/dataops:ro
+      - ./storage:/opt/dataops/storage
+    depends_on:
+      kafka:
+        condition: service_healthy
+      cdc-bootstrap:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+
+volumes:
+  dataops_postgres_data:
+    name: dataops_postgres_data
+  dataops_minio_data:
+    name: dataops_minio_data
+  dataops_airflow_postgres_data:
+    name: dataops_airflow_postgres_data
+  airflow_logs:
+    name: dataops_airflow_logs
+  airflow_secrets:
+    name: dataops_airflow_secrets
+  dataops_kafka_data:
+    name: dataops_kafka_data
